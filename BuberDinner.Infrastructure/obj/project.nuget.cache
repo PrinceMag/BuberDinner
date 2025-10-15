@@ -1,9 +1,10 @@
 {
   "version": 2,
-  "dgSpecHash": "6Z1IdIKzRA4=",
+  "dgSpecHash": "sm+gLIByrXA=",
   "success": true,
   "projectFilePath": "C:\\Users\\Prince Magutshwa\\Documents\\Github\\BuberDinner\\BuberDinner.Infrastructure\\BuberDinner.Infrastructure.csproj",
   "expectedPackageFiles": [
+    "C:\\Users\\Prince Magutshwa\\.nuget\\packages\\erroror\\2.0.1\\erroror.2.0.1.nupkg.sha512",
     "C:\\Users\\Prince Magutshwa\\.nuget\\packages\\microsoft.extensions.configuration\\9.0.9\\microsoft.extensions.configuration.9.0.9.nupkg.sha512",
     "C:\\Users\\Prince Magutshwa\\.nuget\\packages\\microsoft.extensions.configuration.abstractions\\9.0.9\\microsoft.extensions.configuration.abstractions.9.0.9.nupkg.sha512",
     "C:\\Users\\Prince Magutshwa\\.nuget\\packages\\microsoft.extensions.configuration.binder\\9.0.9\\microsoft.extensions.configuration.binder.9.0.9.nupkg.sha512",

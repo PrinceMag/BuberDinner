@@ -9,3 +9,4 @@ C:\Users\Prince Magutshwa\Documents\Github\BuberDinner\BuberDinner.Contracts\obj
 C:\Users\Prince Magutshwa\Documents\Github\BuberDinner\BuberDinner.Contracts\obj\Debug\net10.0\refint\BuberDinner.Contracts.dll
 C:\Users\Prince Magutshwa\Documents\Github\BuberDinner\BuberDinner.Contracts\obj\Debug\net10.0\BuberDinner.Contracts.pdb
 C:\Users\Prince Magutshwa\Documents\Github\BuberDinner\BuberDinner.Contracts\obj\Debug\net10.0\ref\BuberDinner.Contracts.dll
+C:\Users\Prince Magutshwa\Documents\Github\BuberDinner\BuberDinner.Contracts\obj\Debug\net10.0\BuberDinner.Contracts.sourcelink.json

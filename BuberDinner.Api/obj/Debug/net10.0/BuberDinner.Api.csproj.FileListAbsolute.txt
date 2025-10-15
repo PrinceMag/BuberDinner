@@ -41,3 +41,5 @@ C:\Users\Prince Magutshwa\Documents\Github\BuberDinner\BuberDinner.Api\bin\Debug
 C:\Users\Prince Magutshwa\Documents\Github\BuberDinner\BuberDinner.Api\bin\Debug\net10.0\Microsoft.IdentityModel.Logging.dll
 C:\Users\Prince Magutshwa\Documents\Github\BuberDinner\BuberDinner.Api\bin\Debug\net10.0\Microsoft.IdentityModel.Tokens.dll
 C:\Users\Prince Magutshwa\Documents\Github\BuberDinner\BuberDinner.Api\bin\Debug\net10.0\System.IdentityModel.Tokens.Jwt.dll
+C:\Users\Prince Magutshwa\Documents\Github\BuberDinner\BuberDinner.Api\obj\Debug\net10.0\BuberDinner.Api.sourcelink.json
+C:\Users\Prince Magutshwa\Documents\Github\BuberDinner\BuberDinner.Api\bin\Debug\net10.0\ErrorOr.dll

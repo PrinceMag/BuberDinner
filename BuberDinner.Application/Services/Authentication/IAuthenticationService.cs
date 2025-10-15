@@ -1,7 +1,8 @@
+using ErrorOr;
 namespace BuberDinner.Application.Services.Authentication;
 
 public interface IAuthenticationService
 {
-    AuthenticationResult RegisterAsync(string firstName, string lastName, string email, string password);
-    AuthenticationResult LoginAsync(string email, string password);
+    ErrorOr<AuthenticationResult> RegisterAsync(string firstName, string lastName, string email, string password);
+    ErrorOr<AuthenticationResult> LoginAsync(string email, string password);
 }
