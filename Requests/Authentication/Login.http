@@ -1,0 +1,9 @@
+@host=http://localhost:5083
+
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "john.doe@example.com",
+  "password": "Psw@1234"
+}
