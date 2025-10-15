@@ -12,7 +12,10 @@ namespace BuberDinner.Api.Controllers
         {
             Exception? exception = HttpContext.Features.Get<IExceptionHandlerFeature>()?.Error;
 
-            return Problem();
+            return Problem(
+                detail: exception?.Message,
+                statusCode: 500
+            );
         }
     }
 }
