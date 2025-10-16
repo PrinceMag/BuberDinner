@@ -15,11 +15,18 @@ This document provides a step-by-step guide to implementing the JWT-based authen
 
 The authentication system follows Clean Architecture with these layers:
 - **Domain Layer**: Core business entities (pure C#, no dependencies)
-- **Application Layer**: Business logic, interfaces, and error definitions
+- **Application Layer**: Business logic, interfaces, and error definitions (uses CQRS)
 - **Infrastructure Layer**: External concerns (JWT generation, database)
 - **Presentation Layer**: API controllers and DTOs
 
-### Key Pattern: ErrorOr for Error Handling
+### Key Patterns
+
+#### 1. CQRS (Command Query Responsibility Segregation)
+- **Commands**: Operations that modify state (Register)
+- **Queries**: Operations that read data (Login)
+- **MediatR**: Mediator pattern library that decouples requests from handlers
+
+#### 2. ErrorOr for Error Handling
 Instead of throwing exceptions, we use the **ErrorOr** library to return explicit success/error results, making our API more predictable and easier to test
 
 ---
@@ -29,9 +36,14 @@ Instead of throwing exceptions, we use the **ErrorOr** library to return explici
 ```
 BuberDinner/
 ├── BuberDinner.Domain/          # Core entities (NO external dependencies)
-├── BuberDinner.Application/     # Business logic (uses ErrorOr)
+├── BuberDinner.Application/     # Business logic (uses ErrorOr & MediatR)
+│   ├── Authentication/
+│   │   ├── Commands/            # Write operations (Register)
+│   │   ├── Queries/             # Read operations (Login)
+│   │   └── Common/              # Shared authentication models
 │   └── Common/
-│       └── Errors/              # Application error definitions
+│       ├── Errors/              # Application error definitions
+│       └── Interfaces/          # Abstraction contracts
 ├── BuberDinner.Infrastructure/  # External services
 ├── BuberDinner.Contracts/       # API contracts (DTOs)
 └── BuberDinner.Api/            # Web API with error handling
@@ -48,13 +60,26 @@ BuberDinner/
 dotnet add BuberDinner.Application package ErrorOr
 ```
 
+#### 0.2 Install MediatR in Application Layer
+```bash
+dotnet add BuberDinner.Application package MediatR
+dotnet add BuberDinner.Application package MediatR.Extensions.Microsoft.DependencyInjection
+```
+
+**Why MediatR?**
+- ✅ Implements CQRS pattern
+- ✅ Decouples controllers from business logic
+- ✅ Single responsibility per handler
+- ✅ Easy to test in isolation
+- ✅ Built-in pipeline behaviors for cross-cutting concerns
+
 **Why ErrorOr?**
 - ✅ Explicit error handling (no exceptions)
 - ✅ Type-safe result pattern
 - ✅ Better API predictability
 - ✅ Easier to test
 
-**Important**: Keep Domain layer pure - install ErrorOr **only** in Application layer!
+**Important**: Keep Domain layer pure - install ErrorOr and MediatR **only** in Application layer!
 
 ### Step 1: Create the Domain Layer
 
@@ -239,7 +264,205 @@ public static partial class Errors
 
 ---
 
-### Step 5: Create Authentication Service
+### Step 5: Implement CQRS with MediatR (NEW!)
+
+**Purpose**: Separate read and write operations using Command Query Responsibility Segregation
+
+#### 5.1 Create Shared Authentication Result
+📁 `BuberDinner.Application/Authentication/Common/AuthenticationResult.cs`
+
+```csharp
+using BuberDinner.Domain.Entities;
+
+namespace BuberDinner.Application.Authentication.Common;
+
+public record AuthenticationResult(
+    User User,
+    string Token
+);
+```
+
+#### 5.2 Create Register Command
+📁 `BuberDinner.Application/Authentication/Commands/Register/RegisterCommand.cs`
+
+```csharp
+using BuberDinner.Application.Authentication.Common;
+using ErrorOr;
+using MediatR;
+
+namespace BuberDinner.Application.Authentication.Commands.Register;
+
+public record RegisterCommand(
+    string FirstName,
+    string LastName,
+    string Email,
+    string Password
+) : IRequest<ErrorOr<AuthenticationResult>>;
+```
+
+**Key Points:**
+- `IRequest<T>` marks this as a MediatR request
+- Returns `ErrorOr<AuthenticationResult>` for type-safe error handling
+- Immutable record type for data transfer
+
+#### 5.3 Create Register Command Handler
+📁 `BuberDinner.Application/Authentication/Commands/Register/RegisterCommandHandler.cs`
+
+```csharp
+using BuberDinner.Application.Authentication.Common;
+using BuberDinner.Application.Common.Errors;
+using BuberDinner.Application.Common.Interfaces.Authentication;
+using BuberDinner.Application.Common.Interfaces.Persistence;
+using BuberDinner.Domain.Entities;
+using ErrorOr;
+using MediatR;
+
+namespace BuberDinner.Application.Authentication.Commands.Register;
+
+public class RegisterCommandHandler : IRequestHandler<RegisterCommand, ErrorOr<AuthenticationResult>>
+{
+    private readonly IUserRepository _userRepository;
+    private readonly IJwtTokenGenerator _jwtTokenGenerator;
+
+    public RegisterCommandHandler(
+        IUserRepository userRepository,
+        IJwtTokenGenerator jwtTokenGenerator)
+    {
+        _userRepository = userRepository;
+        _jwtTokenGenerator = jwtTokenGenerator;
+    }
+
+    public async Task<ErrorOr<AuthenticationResult>> Handle(
+        RegisterCommand command,
+        CancellationToken cancellationToken)
+    {
+        // 1. Check if user already exists
+        if (_userRepository.GetUserByEmail(command.Email) is not null)
+        {
+            return Errors.User.DuplicateEmail;
+        }
+
+        // 2. Create user (generate unique ID)
+        var user = new User
+        {
+            Id = Guid.NewGuid(),
+            FirstName = command.FirstName,
+            LastName = command.LastName,
+            Email = command.Email,
+            Password = command.Password
+        };
+        _userRepository.Add(user);
+
+        // 3. Create JWT token
+        var token = _jwtTokenGenerator.GenerateToken(user);
+
+        // 4. Return success result
+        return new AuthenticationResult(user, token);
+    }
+}
+```
+
+#### 5.4 Create Login Query
+📁 `BuberDinner.Application/Authentication/Queries/Login/LoginQuery.cs`
+
+```csharp
+using BuberDinner.Application.Authentication.Common;
+using ErrorOr;
+using MediatR;
+
+namespace BuberDinner.Application.Authentication.Queries.Login;
+
+public record LoginQuery(
+    string Email,
+    string Password
+) : IRequest<ErrorOr<AuthenticationResult>>;
+```
+
+**Key Points:**
+- Query (read operation) instead of Command
+- Same return type pattern with ErrorOr
+
+#### 5.5 Create Login Query Handler
+📁 `BuberDinner.Application/Authentication/Queries/Login/LoginQueryHandler.cs`
+
+```csharp
+using BuberDinner.Application.Authentication.Common;
+using BuberDinner.Application.Common.Errors;
+using BuberDinner.Application.Common.Interfaces.Authentication;
+using BuberDinner.Application.Common.Interfaces.Persistence;
+using BuberDinner.Domain.Entities;
+using ErrorOr;
+using MediatR;
+
+namespace BuberDinner.Application.Authentication.Queries.Login;
+
+public class LoginQueryHandler : IRequestHandler<LoginQuery, ErrorOr<AuthenticationResult>>
+{
+    private readonly IUserRepository _userRepository;
+    private readonly IJwtTokenGenerator _jwtTokenGenerator;
+
+    public LoginQueryHandler(
+        IUserRepository userRepository,
+        IJwtTokenGenerator jwtTokenGenerator)
+    {
+        _userRepository = userRepository;
+        _jwtTokenGenerator = jwtTokenGenerator;
+    }
+
+    public async Task<ErrorOr<AuthenticationResult>> Handle(
+        LoginQuery query,
+        CancellationToken cancellationToken)
+    {
+        // 1. Validate the user exists
+        if (_userRepository.GetUserByEmail(query.Email) is not User user)
+        {
+            return Errors.Authentication.InvalidCredentials;
+        }
+
+        // 2. Validate the password is correct
+        if (user.Password != query.Password)
+        {
+            return Errors.Authentication.InvalidCredentials;
+        }
+
+        // 3. Create JWT token
+        var token = _jwtTokenGenerator.GenerateToken(user);
+
+        // 4. Return success result
+        return new AuthenticationResult(user, token);
+    }
+}
+```
+
+#### 5.6 Register MediatR Services
+📁 `BuberDinner.Application/DependencyInjection.cs`
+
+```csharp
+using MediatR;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace BuberDinner.Application;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddApplication(this IServiceCollection services)
+    {
+        services.AddMediatR(typeof(DependencyInjection).Assembly);
+        return services;
+    }
+}
+```
+
+**Key Points:**
+- ✅ **Automatic handler registration** - MediatR scans assembly for handlers
+- ✅ No manual service registration needed per handler
+- ✅ CQRS pattern implemented
+- ✅ Single responsibility per handler
+- ✅ Async/await support built-in
+
+---
+
+### Step 6: Create Authentication Service
 
 **Purpose**: Implement core authentication business logic with error handling
 
@@ -380,7 +603,7 @@ public static class DependencyInjection
 
 ---
 
-### Step 6: Implement Infrastructure Layer
+### Step 7: Implement Infrastructure Layer
 
 **Purpose**: Implement external service integrations
 
@@ -560,11 +783,11 @@ public static class DependencyInjection
 
 ---
 
-### Step 7: Create API Controllers with Error Handling
+### Step 8: Create API Controllers with MediatR
 
-**Purpose**: Expose authentication endpoints and handle errors properly
+**Purpose**: Controllers now delegate to MediatR instead of direct service injection
 
-#### 7.1 Create Base API Controller
+#### 8.1 Create Base API Controller
 📁 `BuberDinner.Api/Controllers/ApiController.cs`
 
 ```csharp
@@ -628,37 +851,42 @@ public class ApiController : ControllerBase
 - Handles validation errors specially
 - Provides consistent error responses
 
-#### 7.2 Create Authentication Controller
+#### 8.2 Create Authentication Controller with MediatR
 📁 `BuberDinner.Api/Controllers/AuthenticationController.cs`
 
 ```csharp
-using BuberDinner.Application.Services.Authentication;
-using BuberDinner.Contracts.Authentication;
+using BuberDinner.Application.Authentication.Commands.Register;
+using BuberDinner.Application.Authentication.Common;
+using BuberDinner.Application.Authentication.Queries.Login;
 using BuberDinner.Application.Common.Errors;
-using Microsoft.AspNetCore.Mvc;
+using BuberDinner.Contracts.Authentication;
 using ErrorOr;
+using MediatR;
+using Microsoft.AspNetCore.Mvc;
 
 namespace BuberDinner.Api.Controllers.Authentication;
 
 [Route("auth")]
 public class AuthenticationController : ApiController
 {
-    private readonly IAuthenticationService _authenticationService;
+    private readonly ISender _mediator;
 
-    public AuthenticationController(IAuthenticationService authenticationService)
+    public AuthenticationController(ISender mediator)
     {
-        _authenticationService = authenticationService;
+        _mediator = mediator;
     }
 
     [HttpPost("register")]
-    public IActionResult Register(RegisterRequest request)
+    public async Task<IActionResult> Register(RegisterRequest request)
     {
-        ErrorOr<AuthenticationResult> authResult = _authenticationService.RegisterAsync(
+        var command = new RegisterCommand(
             request.FirstName,
             request.LastName,
             request.Email,
             request.Password
         );
+
+        ErrorOr<AuthenticationResult> authResult = await _mediator.Send(command);
 
         return authResult.Match(
             authResult => Ok(MapAuthResult(authResult)),
@@ -667,12 +895,14 @@ public class AuthenticationController : ApiController
     }
 
     [HttpPost("login")]
-    public IActionResult Login(LoginRequest request)
+    public async Task<IActionResult> Login(LoginRequest request)
     {
-        var authResult = _authenticationService.LoginAsync(
+        var query = new LoginQuery(
             request.Email,
             request.Password
         );
+
+        var authResult = await _mediator.Send(query);
 
         // Optional: Custom handling for specific errors
         if (authResult.IsError && 
@@ -704,12 +934,13 @@ public class AuthenticationController : ApiController
 ```
 
 **Key Points:**
-- Inherits from `ApiController` for consistent error handling
-- Uses `Match` method to handle success/error cases
-- Maps domain result to response DTO
-- Can customize error handling per endpoint
-- Railway-oriented programming pattern
-#### 7.3 Configure Program.cs
+- ✅ Inject `ISender` (MediatR) instead of individual services
+- ✅ Create Command/Query objects from requests
+- ✅ Use `await _mediator.Send()` to dispatch
+- ✅ Controllers are thin - just orchestration
+- ✅ Business logic stays in handlers
+- ✅ Railway-oriented programming with `Match`
+#### 8.3 Configure Program.cs
 📁 `BuberDinner.Api/Program.cs`
 
 ```csharp
@@ -719,7 +950,7 @@ using BuberDinner.Infrastructure;
 var builder = WebApplication.CreateBuilder(args);
 {
     builder.Services
-        .AddApplication()
+        .AddApplication()           // Registers MediatR + Handlers
         .AddInfrastructure(builder.Configuration);
     
     builder.Services.AddControllers();
@@ -736,9 +967,9 @@ var app = builder.Build();
 
 **Key Points:**
 - RESTful endpoint design
-- Separation of contracts and domain models
+- Thin controllers using MediatR
+- Automatic handler discovery
 - Clean dependency injection
-- Extension methods for service registration
 - Centralized error handling
 
 ---
@@ -824,6 +1055,73 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 
 ## Key Concepts
 
+### CQRS with MediatR (NEW!)
+
+**What is CQRS?**
+Command Query Responsibility Segregation - separating read and write operations.
+
+#### Traditional Approach ❌
+```csharp
+public class AuthenticationService : IAuthenticationService
+{
+    public AuthenticationResult Register(...) { } // Write
+    public AuthenticationResult Login(...)    { } // Read
+    
+    // All logic in one service
+    // Hard to scale independently
+    // Mixed responsibilities
+}
+```
+
+#### CQRS Approach ✅
+```csharp
+// Commands (Write) - separated
+public class RegisterCommand : IRequest<ErrorOr<AuthenticationResult>> { }
+public class RegisterCommandHandler : IRequestHandler<...> { }
+
+// Queries (Read) - separated
+public class LoginQuery : IRequest<ErrorOr<AuthenticationResult>> { }
+public class LoginQueryHandler : IRequestHandler<...> { }
+```
+
+**Benefits:**
+- ✅ **Single Responsibility**: Each handler has one job
+- ✅ **Scalability**: Can scale reads and writes independently
+- ✅ **Testability**: Test each handler in isolation
+- ✅ **Maintainability**: Easy to find and modify specific operations
+- ✅ **Performance**: Can optimize reads vs writes differently
+- ✅ **Team Collaboration**: Multiple developers can work on different handlers
+
+#### MediatR Request Flow
+```
+Controller
+    ↓ (creates Command/Query)
+MediatR (ISender)
+    ↓ (dispatches to)
+CommandHandler / QueryHandler
+    ↓ (calls)
+Repository / Services
+    ↓ (returns)
+ErrorOr<Result>
+    ↓ (back to)
+Controller (Match success/errors)
+```
+
+#### File Organization
+```
+Authentication/
+├── Commands/
+│   └── Register/
+│       ├── RegisterCommand.cs          # Request DTO
+│       └── RegisterCommandHandler.cs   # Business logic
+├── Queries/
+│   └── Login/
+│       ├── LoginQuery.cs               # Request DTO
+│       └── LoginQueryHandler.cs        # Business logic
+└── Common/
+    └── AuthenticationResult.cs         # Shared response
+```
+
 ### Clean Architecture Benefits
 1. **Independence**: Business logic doesn't depend on frameworks
 2. **Testability**: Easy to test without external dependencies
@@ -900,18 +1198,37 @@ var value = authResult.Value;  // Get success value
 ```
 Domain (Pure C#, NO dependencies)
    ↑
-Application (ErrorOr, business logic)
+Application (ErrorOr, MediatR, CQRS)
    ↑
 Infrastructure (External libraries, DB, JWT)
    ↑
 API (Controllers, DTOs)
 ```
 
+**Data Flow:**
+```
+HTTP Request
+    ↓
+Controller (creates Command/Query)
+    ↓
+MediatR (routes to handler)
+    ↓
+Command/Query Handler (business logic)
+    ↓
+Repository/Services (data access)
+    ↓
+ErrorOr<Result>
+    ↓
+Controller (maps to HTTP response)
+```
+
 **Rules:**
 - ✅ Domain has **zero** external dependencies
-- ✅ Application can use libraries like ErrorOr
+- ✅ Application can use libraries like ErrorOr and MediatR
 - ✅ Each layer only depends on layers below it
 - ✅ Outer layers depend on inner layers, never vice versa
+- ✅ Commands modify state, Queries read state
+- ✅ Handlers have single responsibility
 
 ### Error Type Mapping
 ```csharp
@@ -933,8 +1250,10 @@ ErrorType.Failure      → 500 Internal Server Error
 3. **Email Verification**: Add email confirmation
 4. **Role-Based Authorization**: Add user roles and permissions
 5. **Real Database**: Replace in-memory repository with Entity Framework Core
-6. **Validation**: Add FluentValidation for request validation
-7. **Result Pattern**: Consider custom Result type for more control
+6. **FluentValidation**: Add request validation using MediatR pipeline behaviors
+7. **Logging**: Add logging pipeline behavior
+8. **Caching**: Add caching for read queries
+9. **Unit of Work**: Implement transaction management
 
 ### Security Improvements
 - Store JWT secret in Azure Key Vault or environment variables
@@ -944,6 +1263,15 @@ ErrorType.Failure      → 500 Internal Server Error
 - Implement password strength requirements
 - Add account lockout after failed attempts
 - Consider two-factor authentication (2FA)
+
+### CQRS & MediatR Best Practices
+1. **Keep Commands and Queries separated** - don't mix responsibilities
+2. **One handler per request** - single responsibility principle
+3. **Use pipeline behaviors** for cross-cutting concerns (validation, logging)
+4. **Commands should return Unit** or results, not data
+5. **Queries should only read** - never modify state
+6. **Name commands with verbs** (Register, Update, Delete)
+7. **Name queries with nouns** (GetUser, ListOrders)
 
 ### ErrorOr Best Practices
 1. **Define errors centrally** in `Application/Common/Errors`
@@ -959,22 +1287,28 @@ ErrorType.Failure      → 500 Internal Server Error
 This authentication system demonstrates:
 - ✅ Clean Architecture principles
 - ✅ SOLID principles
+- ✅ **CQRS with MediatR** (NEW!)
 - ✅ Dependency Injection
 - ✅ JWT-based authentication
-- ✅ **ErrorOr pattern for robust error handling** (NEW!)
+- ✅ **ErrorOr pattern for robust error handling**
 - ✅ RESTful API design
 - ✅ Separation of concerns
 - ✅ **Domain purity** (no external dependencies)
 - ✅ Railway-oriented programming
+- ✅ **Single Responsibility per handler** (NEW!)
+- ✅ **Async/await best practices** (NEW!)
 
-### Key Improvements Over Exception-Based Approach
-1. **Predictable**: Errors are explicit in method signatures
-2. **Type-Safe**: Compiler ensures error handling
-3. **Performance**: No exception overhead
-4. **Testable**: Easy to test error scenarios
-5. **Clean**: Separation between technical and business errors
+### Key Improvements Over Traditional Approach
+1. **CQRS**: Read and write operations are separated
+2. **MediatR**: Decouples controllers from business logic
+3. **Single Responsibility**: Each handler does one thing
+4. **Testability**: Easy to test handlers in isolation
+5. **Scalability**: Can optimize reads and writes independently
+6. **Predictable**: Errors are explicit in method signatures
+7. **Type-Safe**: Compiler ensures error handling
+8. **Maintainable**: Easy to find and modify specific operations
 
-The implementation is production-ready with proper error handling, configuration management, and extensibility for future enhancements.
+The implementation is production-ready with proper error handling, CQRS pattern, configuration management, and extensibility for future enhancements.
 
 ---
 
@@ -986,7 +1320,27 @@ The implementation is production-ready with proper error handling, configuration
 <!-- BuberDinner.Application.csproj -->
 <ItemGroup>
   <PackageReference Include="ErrorOr" Version="2.0.1" />
+  <PackageReference Include="MediatR" Version="11.1.0" />
+  <PackageReference Include="MediatR.Extensions.Microsoft.DependencyInjection" Version="11.1.0" />
 </ItemGroup>
+```
+
+### MediatR Request Types
+```csharp
+// Command (modifies state)
+public record MyCommand(...) : IRequest<ErrorOr<Result>>;
+
+// Query (reads data)
+public record MyQuery(...) : IRequest<ErrorOr<Result>>;
+
+// Handler
+public class MyCommandHandler : IRequestHandler<MyCommand, ErrorOr<Result>>
+{
+    public async Task<ErrorOr<Result>> Handle(MyCommand command, CancellationToken token)
+    {
+        // Business logic here
+    }
+}
 ```
 
 ### Common Error Types
@@ -1024,4 +1378,108 @@ Content-Type: application/json
 
 ---
 
-**Remember**: Keep your Domain layer pure, use ErrorOr in Application layer and above, and always return errors explicitly instead of throwing exceptions for business logic failures! 🚀
+**Remember**: Keep your Domain layer pure, use ErrorOr and MediatR in Application layer and above, implement CQRS for clear separation of concerns, and always return errors explicitly instead of throwing exceptions for business logic failures! 🚀
+
+---
+
+## Visual Architecture Diagram
+
+### Overall System Flow
+```
+┌─────────────────────────────────────────────────────────────┐
+│                        HTTP Request                          │
+│                    (RegisterRequest DTO)                     │
+└──────────────────────────┬──────────────────────────────────┘
+                           │
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│              API Layer (Presentation)                        │
+│  ┌──────────────────────────────────────────────────────┐   │
+│  │  AuthenticationController                            │   │
+│  │  • Maps DTO → Command/Query                          │   │
+│  │  • Sends to MediatR                                  │   │
+│  │  • Maps Result → HTTP Response                       │   │
+│  └──────────────────────────────────────────────────────┘   │
+└──────────────────────────┬──────────────────────────────────┘
+                           │ ISender.Send(command)
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│           Application Layer (Business Logic)                 │
+│  ┌────────────────────────┐  ┌──────────────────────────┐   │
+│  │  RegisterCommand       │  │  LoginQuery              │   │
+│  │  (Write Operation)     │  │  (Read Operation)        │   │
+│  └──────────┬─────────────┘  └────────┬─────────────────┘   │
+│             │                          │                     │
+│             ▼                          ▼                     │
+│  ┌────────────────────────┐  ┌──────────────────────────┐   │
+│  │ RegisterCommandHandler │  │  LoginQueryHandler       │   │
+│  │ • Validate business    │  │  • Validate credentials  │   │
+│  │ • Create user          │  │  • Retrieve user         │   │
+│  │ • Generate token       │  │  • Generate token        │   │
+│  │ • Return ErrorOr<>     │  │  • Return ErrorOr<>      │   │
+│  └──────────┬─────────────┘  └────────┬─────────────────┘   │
+└─────────────┼────────────────────────────┼───────────────────┘
+              │                            │
+              │ Uses interfaces ↓          │
+              ▼                            ▼
+┌─────────────────────────────────────────────────────────────┐
+│         Infrastructure Layer (External Concerns)             │
+│  ┌──────────────────────┐    ┌────────────────────────┐     │
+│  │  UserRepository      │    │  JwtTokenGenerator     │     │
+│  │  (Data Access)       │    │  (Token Generation)    │     │
+│  └──────────────────────┘    └────────────────────────┘     │
+└──────────────────────────────────────────────────────────────┘
+              │
+              ▼
+┌─────────────────────────────────────────────────────────────┐
+│              Domain Layer (Core Business)                    │
+│  ┌──────────────────────────────────────────────────────┐   │
+│  │  User Entity (Pure C#, NO dependencies)              │   │
+│  └──────────────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### CQRS Pattern in Action
+```
+┌─────────────────────────────────────────────────────────────┐
+│                      WRITE PATH (Command)                    │
+├─────────────────────────────────────────────────────────────┤
+│  POST /auth/register                                         │
+│       ↓                                                      │
+│  RegisterRequest (DTO)                                       │
+│       ↓                                                      │
+│  RegisterCommand (MediatR Request)                           │
+│       ↓                                                      │
+│  RegisterCommandHandler                                      │
+│       ↓                                                      │
+│  • Check if user exists                                      │
+│  • Create new user                                           │
+│  • Generate JWT token                                        │
+│       ↓                                                      │
+│  ErrorOr<AuthenticationResult>                               │
+│       ↓                                                      │
+│  200 OK + AuthenticationResponse                             │
+└─────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────┐
+│                      READ PATH (Query)                       │
+├─────────────────────────────────────────────────────────────┤
+│  POST /auth/login                                            │
+│       ↓                                                      │
+│  LoginRequest (DTO)                                          │
+│       ↓                                                      │
+│  LoginQuery (MediatR Request)                                │
+│       ↓                                                      │
+│  LoginQueryHandler                                           │
+│       ↓                                                      │
+│  • Validate user exists                                      │
+│  • Validate password                                         │
+│  • Generate JWT token                                        │
+│       ↓                                                      │
+│  ErrorOr<AuthenticationResult>                               │
+│       ↓                                                      │
+│  200 OK + AuthenticationResponse                             │
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
