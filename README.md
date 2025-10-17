@@ -66,6 +66,12 @@ dotnet add BuberDinner.Application package MediatR
 dotnet add BuberDinner.Application package MediatR.Extensions.Microsoft.DependencyInjection
 ```
 
+#### 0.3 Install Mapster in API Layer
+```bash
+dotnet add BuberDinner.Api package Mapster
+dotnet add BuberDinner.Api package Mapster.DependencyInjection
+```
+
 **Why MediatR?**
 - ✅ Implements CQRS pattern
 - ✅ Decouples controllers from business logic
@@ -78,6 +84,13 @@ dotnet add BuberDinner.Application package MediatR.Extensions.Microsoft.Dependen
 - ✅ Type-safe result pattern
 - ✅ Better API predictability
 - ✅ Easier to test
+
+**Why Mapster?**
+- ✅ High-performance object mapping
+- ✅ Convention-based configuration
+- ✅ Reduces boilerplate code
+- ✅ Automatic property mapping
+- ✅ Custom mapping configurations
 
 **Important**: Keep Domain layer pure - install ErrorOr and MediatR **only** in Application layer!
 
@@ -370,13 +383,15 @@ using BuberDinner.Application.Authentication.Common;
 using ErrorOr;
 using MediatR;
 
-namespace BuberDinner.Application.Authentication.Queries.Login;
+namespace BuberDinner.Application.Authentication.Queies.Login;
 
 public record LoginQuery(
     string Email,
     string Password
 ) : IRequest<ErrorOr<AuthenticationResult>>;
 ```
+
+**Note**: The namespace uses "Queies" (typo in actual implementation) instead of "Queries"
 
 **Key Points:**
 - Query (read operation) instead of Command
@@ -387,6 +402,7 @@ public record LoginQuery(
 
 ```csharp
 using BuberDinner.Application.Authentication.Common;
+using BuberDinner.Application.Authentication.Queies.Login;
 using BuberDinner.Application.Common.Errors;
 using BuberDinner.Application.Common.Interfaces.Authentication;
 using BuberDinner.Application.Common.Interfaces.Persistence;
@@ -462,148 +478,7 @@ public static class DependencyInjection
 
 ---
 
-### Step 6: Create Authentication Service
-
-**Purpose**: Implement core authentication business logic with error handling
-
-#### 5.1 Create Authentication Result
-📁 `BuberDinner.Application/Services/Authentication/AuthenticationResult.cs`
-
-```csharp
-using BuberDinner.Domain.Entities;
-
-namespace BuberDinner.Application.Services.Authentication;
-
-public record AuthenticationResult(
-    User User,
-    string Token
-);
-```
-
-#### 5.2 Create Authentication Service Interface
-📁 `BuberDinner.Application/Services/Authentication/IAuthenticationService.cs`
-
-```csharp
-using ErrorOr;
-
-namespace BuberDinner.Application.Services.Authentication;
-
-public interface IAuthenticationService
-{
-    ErrorOr<AuthenticationResult> RegisterAsync(string firstName, string lastName, string email, string password);
-    ErrorOr<AuthenticationResult> LoginAsync(string email, string password);
-}
-```
-
-**Note**: Return type is `ErrorOr<AuthenticationResult>` instead of just `AuthenticationResult` or throwing exceptions!
-
-#### 5.3 Implement Authentication Service
-📁 `BuberDinner.Application/Services/Authentication/AuthenticationService.cs`
-
-```csharp
-using BuberDinner.Application.Common.Interfaces.Authentication;
-using BuberDinner.Application.Common.Interfaces.Persistence;
-using BuberDinner.Application.Common.Errors;
-using BuberDinner.Domain.Entities;
-using ErrorOr;
-
-namespace BuberDinner.Application.Services.Authentication;
-
-public class AuthenticationService : IAuthenticationService
-{
-    private readonly IJwtTokenGenerator _jwtTokenGenerator;
-    private readonly IUserRepository _userRepository;
-
-    public AuthenticationService(
-        IJwtTokenGenerator jwtTokenGenerator,
-        IUserRepository userRepository)
-    {
-        _jwtTokenGenerator = jwtTokenGenerator;
-        _userRepository = userRepository;
-    }
-
-    public ErrorOr<AuthenticationResult> RegisterAsync(
-        string firstName,
-        string lastName,
-        string email,
-        string password)
-    {
-        // 1. Check if user already exists
-        if (_userRepository.GetUserByEmail(email) is not null)
-        {
-            return Errors.User.DuplicateEmail;  // Return error, don't throw!
-        }
-
-        // 2. Create user (generate unique ID)
-        var user = new User
-        {
-            Id = Guid.NewGuid(),
-            FirstName = firstName,
-            LastName = lastName,
-            Email = email,
-            Password = password
-        };
-        _userRepository.Add(user);
-
-        // 3. Create JWT token
-        var token = _jwtTokenGenerator.GenerateToken(user);
-
-        // 4. Return success result
-        return new AuthenticationResult(user, token);
-    }
-
-    public ErrorOr<AuthenticationResult> LoginAsync(string email, string password)
-    {
-        // 1. Validate the user exists
-        if (_userRepository.GetUserByEmail(email) is not User user)
-        {
-            return Errors.Authentication.InvalidCredentials;  // Return error
-        }
-
-        // 2. Validate the password is correct
-        if (user.Password != password)
-        {
-            return Errors.Authentication.InvalidCredentials;  // Return error
-        }
-
-        // 3. Create JWT token
-        var token = _jwtTokenGenerator.GenerateToken(user);
-        
-        // 4. Return success result
-        return new AuthenticationResult(user, token);
-    }
-}
-```
-
-#### 5.4 Register Application Services
-📁 `BuberDinner.Application/DependencyInjection.cs`
-
-```csharp
-using BuberDinner.Application.Services.Authentication;
-using Microsoft.Extensions.DependencyInjection;
-
-namespace BuberDinner.Application;
-
-public static class DependencyInjection
-{
-    public static IServiceCollection AddApplication(this IServiceCollection services)
-    {
-        services.AddScoped<IAuthenticationService, AuthenticationService>();
-        return services;
-    }
-}
-```
-
-**Key Points:**
-- ✅ **No exceptions thrown** - errors are returned as values
-- ✅ Explicit error handling with `ErrorOr<T>`
-- ✅ Type-safe - compiler ensures error handling
-- ✅ Single Responsibility: handles only authentication logic
-- ✅ Clear validation steps
-
----
-
-### Step 7: Implement Infrastructure Layer
+### Step 6: Implement Infrastructure Layer
 
 **Purpose**: Implement external service integrations
 
@@ -783,7 +658,99 @@ public static class DependencyInjection
 
 ---
 
-### Step 8: Create API Controllers with MediatR
+### Step 7: Configure Mapster for Object Mapping
+
+**Purpose**: Automatically map between DTOs, Commands/Queries, and Responses
+
+#### 7.1 Create Authentication Mapping Configuration
+📁 `BuberDinner.Api/Common/Mapping/AuthenticationMappingConfig.cs`
+
+```csharp
+using BuberDinner.Application.Authentication.Commands.Register;
+using BuberDinner.Application.Authentication.Common;
+using BuberDinner.Application.Authentication.Queies.Login;
+using BuberDinner.Contracts.Authentication;
+using Mapster;
+
+namespace BuberDinner.Api.Common.Mapping;
+
+public class AuthenticationMappingConfig : IRegister
+{
+    public void Register(TypeAdapterConfig config)
+    {
+        config.NewConfig<RegisterRequest, RegisterCommand>();
+        
+        config.NewConfig<LoginRequest, LoginQuery>();
+        
+        config.NewConfig<AuthenticationResult, AuthenticationResponse>()
+            .Map(dest => dest, src => src.User);
+    }
+}
+```
+
+**Key Points:**
+- `RegisterRequest` → `RegisterCommand` (automatic property mapping)
+- `LoginRequest` → `LoginQuery` (automatic property mapping)
+- `AuthenticationResult` → `AuthenticationResponse` (flattens User properties)
+- Convention-based mapping with custom configuration where needed
+
+#### 7.2 Create Mapping Dependency Injection
+📁 `BuberDinner.Api/Common/Mapping/DependencyInjection.cs`
+
+```csharp
+using System.Reflection;
+using Mapster;
+using MapsterMapper;
+
+namespace BuberDinner.Api.Common.Mapping;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddMapping(this IServiceCollection services)
+    {
+        var config = TypeAdapterConfig.GlobalSettings;
+        config.Scan(Assembly.GetExecutingAssembly());
+        
+        services.AddSingleton(config);
+        services.AddScoped<IMapper, ServiceMapper>();
+        
+        return services;
+    }
+}
+```
+
+**Key Points:**
+- ✅ Scans assembly for `IRegister` implementations
+- ✅ Registers global Mapster configuration
+- ✅ Makes `IMapper` available via DI
+- ✅ High-performance object mapping
+
+#### 7.3 Register Mapping in Presentation Layer
+📁 `BuberDinner.Api/DependencyInjection.cs`
+
+```csharp
+using BuberDinner.Api.Common.Mapping;
+using BuberDinner.API.Common.Errors;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+
+namespace BuberDinner.Api;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddPresentation(this IServiceCollection services)
+    {
+        services.AddControllers();
+        services.AddSingleton<ProblemDetailsFactory, BuberDinnerProblemDetailsFactory>();
+        services.AddMapping();
+        
+        return services;
+    }
+}
+```
+
+---
+
+### Step 8: Create API Controllers with MediatR and Mapster
 
 **Purpose**: Controllers now delegate to MediatR instead of direct service injection
 
@@ -851,16 +818,17 @@ public class ApiController : ControllerBase
 - Handles validation errors specially
 - Provides consistent error responses
 
-#### 8.2 Create Authentication Controller with MediatR
+#### 8.2 Create Authentication Controller with MediatR and Mapster
 📁 `BuberDinner.Api/Controllers/AuthenticationController.cs`
 
 ```csharp
 using BuberDinner.Application.Authentication.Commands.Register;
 using BuberDinner.Application.Authentication.Common;
-using BuberDinner.Application.Authentication.Queries.Login;
+using BuberDinner.Application.Authentication.Queies.Login;
 using BuberDinner.Application.Common.Errors;
 using BuberDinner.Contracts.Authentication;
 using ErrorOr;
+using MapsterMapper;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 
@@ -870,26 +838,23 @@ namespace BuberDinner.Api.Controllers.Authentication;
 public class AuthenticationController : ApiController
 {
     private readonly ISender _mediator;
+    private readonly IMapper _mapper;
 
-    public AuthenticationController(ISender mediator)
+    public AuthenticationController(ISender mediator, IMapper mapper)
     {
         _mediator = mediator;
+        _mapper = mapper;
     }
 
     [HttpPost("register")]
     public async Task<IActionResult> Register(RegisterRequest request)
     {
-        var command = new RegisterCommand(
-            request.FirstName,
-            request.LastName,
-            request.Email,
-            request.Password
-        );
-
+        var command = _mapper.Map<RegisterCommand>(request);
+        
         ErrorOr<AuthenticationResult> authResult = await _mediator.Send(command);
 
         return authResult.Match(
-            authResult => Ok(MapAuthResult(authResult)),
+            authResult => Ok(_mapper.Map<AuthenticationResponse>(authResult)),
             errors => Problem(errors)
         );
     }
@@ -897,10 +862,7 @@ public class AuthenticationController : ApiController
     [HttpPost("login")]
     public async Task<IActionResult> Login(LoginRequest request)
     {
-        var query = new LoginQuery(
-            request.Email,
-            request.Password
-        );
+        var query = _mapper.Map<LoginQuery>(request);
 
         var authResult = await _mediator.Send(query);
 
@@ -915,45 +877,35 @@ public class AuthenticationController : ApiController
         }
 
         return authResult.Match(
-            authResult => Ok(MapAuthResult(authResult)),
+            authResult => Ok(_mapper.Map<AuthenticationResponse>(authResult)),
             errors => Problem(errors)
-        );
-    }
-
-    private static AuthenticationResponse MapAuthResult(AuthenticationResult authResult)
-    {
-        return new AuthenticationResponse(
-            authResult.User.Id,
-            authResult.User.FirstName,
-            authResult.User.LastName,
-            authResult.User.Email,
-            authResult.Token
         );
     }
 }
 ```
 
 **Key Points:**
-- ✅ Inject `ISender` (MediatR) instead of individual services
-- ✅ Create Command/Query objects from requests
-- ✅ Use `await _mediator.Send()` to dispatch
-- ✅ Controllers are thin - just orchestration
+- ✅ Inject `ISender` (MediatR) and `IMapper` (Mapster)
+- ✅ Use `_mapper.Map<T>()` instead of manual mapping
+- ✅ No manual object construction needed
+- ✅ Controllers are ultra-thin - just orchestration
 - ✅ Business logic stays in handlers
 - ✅ Railway-oriented programming with `Match`
+- ✅ Mapster automatically handles property mapping
 #### 8.3 Configure Program.cs
 📁 `BuberDinner.Api/Program.cs`
 
 ```csharp
+using BuberDinner.Api;
 using BuberDinner.Application;
 using BuberDinner.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
 {
     builder.Services
+        .AddPresentation()          // Registers Controllers + Mapster + Error Handling
         .AddApplication()           // Registers MediatR + Handlers
         .AddInfrastructure(builder.Configuration);
-    
-    builder.Services.AddControllers();
 }
 
 var app = builder.Build();
@@ -967,10 +919,11 @@ var app = builder.Build();
 
 **Key Points:**
 - RESTful endpoint design
-- Thin controllers using MediatR
-- Automatic handler discovery
-- Clean dependency injection
+- Thin controllers using MediatR and Mapster
+- Automatic handler and mapping discovery
+- Clean dependency injection with extension methods
 - Centralized error handling
+- Layered architecture with clear separation
 
 ---
 
@@ -1189,6 +1142,69 @@ var value = authResult.Value;  // Get success value
 - **Self-contained**: Token contains all user information
 - **Secure**: Signed with a secret key (HMAC SHA256)
 
+### Mapster for Object Mapping (NEW!)
+
+**Why use Mapster?**
+
+#### Manual Mapping ❌
+```csharp
+var command = new RegisterCommand(
+    request.FirstName,
+    request.LastName,
+    request.Email,
+    request.Password
+);
+
+var response = new AuthenticationResponse(
+    authResult.User.Id,
+    authResult.User.FirstName,
+    authResult.User.LastName,
+    authResult.User.Email,
+    authResult.Token
+);
+```
+
+**Problems:**
+- ❌ Verbose and repetitive
+- ❌ Error-prone (easy to miss properties)
+- ❌ Difficult to maintain
+- ❌ Manual updates when properties change
+
+#### Mapster Approach ✅
+```csharp
+var command = _mapper.Map<RegisterCommand>(request);
+var response = _mapper.Map<AuthenticationResponse>(authResult);
+```
+
+**Benefits:**
+- ✅ **Concise**: One-line mappings
+- ✅ **Convention-based**: Automatically maps matching properties
+- ✅ **High-performance**: Compiled expression trees (faster than reflection)
+- ✅ **Configurable**: Custom mappings when needed
+- ✅ **Maintainable**: Less code to maintain
+
+#### Mapster Configuration
+```csharp
+// Automatic mapping (convention-based)
+config.NewConfig<RegisterRequest, RegisterCommand>();
+
+// Custom mapping (flatten User properties)
+config.NewConfig<AuthenticationResult, AuthenticationResponse>()
+    .Map(dest => dest, src => src.User);  // Spreads User properties
+```
+
+#### How Mapster Works
+1. **Scan Assembly**: Finds all `IRegister` implementations
+2. **Build Configurations**: Creates mapping rules
+3. **Compile**: Generates fast compiled code
+4. **Inject**: Makes `IMapper` available via DI
+5. **Map**: Runtime mapping using compiled expressions
+
+**Performance Comparison:**
+- Manual mapping: Fastest (but most code)
+- Mapster: ~95% of manual speed (compiled expressions)
+- AutoMapper: ~60% of manual speed (reflection-based)
+
 ### Dependency Injection
 - **Loose Coupling**: Components depend on abstractions, not implementations
 - **Testability**: Easy to mock dependencies
@@ -1202,14 +1218,16 @@ Application (ErrorOr, MediatR, CQRS)
    ↑
 Infrastructure (External libraries, DB, JWT)
    ↑
-API (Controllers, DTOs)
+API (Controllers, DTOs, Mapster)
 ```
 
 **Data Flow:**
 ```
 HTTP Request
     ↓
-Controller (creates Command/Query)
+Controller (receives DTO)
+    ↓
+Mapster (maps to Command/Query)
     ↓
 MediatR (routes to handler)
     ↓
@@ -1219,12 +1237,15 @@ Repository/Services (data access)
     ↓
 ErrorOr<Result>
     ↓
-Controller (maps to HTTP response)
+Mapster (maps to Response DTO)
+    ↓
+Controller (returns HTTP response)
 ```
 
 **Rules:**
 - ✅ Domain has **zero** external dependencies
 - ✅ Application can use libraries like ErrorOr and MediatR
+- ✅ API layer uses Mapster for object mapping
 - ✅ Each layer only depends on layers below it
 - ✅ Outer layers depend on inner layers, never vice versa
 - ✅ Commands modify state, Queries read state
@@ -1287,16 +1308,18 @@ ErrorType.Failure      → 500 Internal Server Error
 This authentication system demonstrates:
 - ✅ Clean Architecture principles
 - ✅ SOLID principles
-- ✅ **CQRS with MediatR** (NEW!)
+- ✅ **CQRS with MediatR** (Commands & Queries separated)
+- ✅ **Mapster for high-performance object mapping** (NEW!)
 - ✅ Dependency Injection
 - ✅ JWT-based authentication
 - ✅ **ErrorOr pattern for robust error handling**
 - ✅ RESTful API design
 - ✅ Separation of concerns
 - ✅ **Domain purity** (no external dependencies)
-- ✅ Railway-oriented programming
-- ✅ **Single Responsibility per handler** (NEW!)
-- ✅ **Async/await best practices** (NEW!)
+- ✅ Railway-oriented programming with Match pattern
+- ✅ **Single Responsibility per handler**
+- ✅ **Async/await best practices**
+- ✅ **Convention-based mapping with custom configuration**
 
 ### Key Improvements Over Traditional Approach
 1. **CQRS**: Read and write operations are separated
