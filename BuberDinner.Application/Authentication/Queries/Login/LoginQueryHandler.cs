@@ -1,5 +1,4 @@
 using BuberDinner.Application.Authentication.Common;
-using BuberDinner.Application.Authentication.Queies.Login;
 using BuberDinner.Application.Common.Errors;
 using BuberDinner.Application.Common.Interfaces.Authentication;
 using BuberDinner.Application.Common.Interfaces.Persistence;

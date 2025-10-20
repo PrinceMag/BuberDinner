@@ -36,17 +36,27 @@ Instead of throwing exceptions, we use the **ErrorOr** library to return explici
 ```
 BuberDinner/
 ├── BuberDinner.Domain/          # Core entities (NO external dependencies)
-├── BuberDinner.Application/     # Business logic (uses ErrorOr & MediatR)
+├── BuberDinner.Application/     # Business logic (uses ErrorOr, MediatR & FluentValidation)
 │   ├── Authentication/
 │   │   ├── Commands/            # Write operations (Register)
+│   │   │   └── Register/
+│   │   │       ├── RegisterCommand.cs
+│   │   │       ├── RegisterCommandHandler.cs
+│   │   │       └── RegisterCommandValidator.cs  # NEW!
 │   │   ├── Queries/             # Read operations (Login)
+│   │   │   └── Login/
+│   │   │       ├── LoginQuery.cs
+│   │   │       ├── LoginQueryHandler.cs
+│   │   │       └── LoginQueryValidator.cs      # NEW!
 │   │   └── Common/              # Shared authentication models
 │   └── Common/
+│       ├── Behaviors/           # MediatR Pipeline Behaviors (NEW!)
+│       │   └── ValidateBehavior.cs
 │       ├── Errors/              # Application error definitions
 │       └── Interfaces/          # Abstraction contracts
 ├── BuberDinner.Infrastructure/  # External services
 ├── BuberDinner.Contracts/       # API contracts (DTOs)
-└── BuberDinner.Api/            # Web API with error handling
+└── BuberDinner.Api/            # Web API with error handling & Mapster
 ```
 
 ---
@@ -66,7 +76,13 @@ dotnet add BuberDinner.Application package MediatR
 dotnet add BuberDinner.Application package MediatR.Extensions.Microsoft.DependencyInjection
 ```
 
-#### 0.3 Install Mapster in API Layer
+#### 0.3 Install FluentValidation in Application Layer
+```bash
+dotnet add BuberDinner.Application package FluentValidation
+dotnet add BuberDinner.Application package FluentValidation.AspNetCore
+```
+
+#### 0.4 Install Mapster in API Layer
 ```bash
 dotnet add BuberDinner.Api package Mapster
 dotnet add BuberDinner.Api package Mapster.DependencyInjection
@@ -84,6 +100,13 @@ dotnet add BuberDinner.Api package Mapster.DependencyInjection
 - ✅ Type-safe result pattern
 - ✅ Better API predictability
 - ✅ Easier to test
+
+**Why FluentValidation?**
+- ✅ Declarative validation rules
+- ✅ Strongly-typed validation
+- ✅ Reusable validation logic
+- ✅ Integrates with MediatR pipeline
+- ✅ Clear separation of validation concerns
 
 **Why Mapster?**
 - ✅ High-performance object mapping
@@ -478,11 +501,194 @@ public static class DependencyInjection
 
 ---
 
-### Step 6: Implement Infrastructure Layer
+### Step 6: Add FluentValidation with MediatR Pipeline Behavior (NEW!)
+
+**Purpose**: Automatically validate requests before they reach handlers using MediatR pipeline
+
+#### 6.1 Create Validation Behavior
+📁 `BuberDinner.Application/Common/Behaviors/ValidateBehavior.cs`
+
+```csharp
+using ErrorOr;
+using FluentValidation;
+using MediatR;
+
+namespace BuberDinner.Application.Common.Behaviors;
+
+public class ValidateBehavior<TRequest, TResponse> : IPipelineBehavior<TRequest, TResponse>
+where TRequest : IRequest<TResponse>
+where TResponse : IErrorOr
+{
+    private readonly IValidator<TRequest>? _validator;
+
+    public ValidateBehavior(IValidator<TRequest>? validator = null)
+    {
+        _validator = validator;
+    }
+
+    public async Task<TResponse> Handle(
+        TRequest request,
+        RequestHandlerDelegate<TResponse> next,
+        CancellationToken cancellationToken)
+    {
+        // If no validator exists, continue to next behavior/handler
+        if (_validator is null)
+        {
+            return await next();
+        }
+
+        // Validate the request
+        var validationResult = await _validator.ValidateAsync(request, cancellationToken);
+        
+        // If valid, continue to next behavior/handler
+        if (validationResult.IsValid)
+        {
+            return await next();
+        }
+
+        // Convert validation failures to ErrorOr errors
+        var errors = validationResult.Errors
+            .ConvertAll(validationFailure => Error.Validation(
+                validationFailure.PropertyName,
+                validationFailure.ErrorMessage
+            ));
+
+        return (dynamic)errors;
+    }
+}
+```
+
+**Key Points:**
+- ✅ **Pipeline Behavior** - Executes before every handler
+- ✅ **Optional Validation** - Only validates if validator exists
+- ✅ **ErrorOr Integration** - Converts FluentValidation errors to ErrorOr
+- ✅ **Short-circuits** - Prevents handler execution if validation fails
+- ✅ **Type-safe** - Uses generics with constraints
+
+#### 6.2 Create Register Command Validator
+📁 `BuberDinner.Application/Authentication/Commands/Register/RegisterCommandValidator.cs`
+
+```csharp
+using FluentValidation;
+
+namespace BuberDinner.Application.Authentication.Commands.Register;
+
+public class RegisterCommandValidator : AbstractValidator<RegisterCommand>
+{
+    public RegisterCommandValidator()
+    {
+        RuleFor(x => x.FirstName)
+            .NotEmpty().WithMessage("First name is required.")
+            .MaximumLength(50).WithMessage("First name must not exceed 50 characters.");
+
+        RuleFor(x => x.LastName)
+            .NotEmpty().WithMessage("Last name is required.")
+            .MaximumLength(50).WithMessage("Last name must not exceed 50 characters.");
+
+        RuleFor(x => x.Email)
+            .NotEmpty().WithMessage("Email is required.")
+            .EmailAddress().WithMessage("A valid email is required.");
+
+        RuleFor(x => x.Password)
+            .NotEmpty().WithMessage("Password is required.")
+            .MinimumLength(6).WithMessage("Password must be at least 6 characters long.");
+    }
+}
+```
+
+**Key Points:**
+- ✅ Inherits from `AbstractValidator<T>`
+- ✅ Declarative validation rules
+- ✅ Custom error messages
+- ✅ Built-in validators (NotEmpty, EmailAddress, etc.)
+
+#### 6.3 Create Login Query Validator
+📁 `BuberDinner.Application/Authentication/Queries/Login/LoginQueryValidator.cs`
+
+```csharp
+using FluentValidation;
+
+namespace BuberDinner.Application.Authentication.Queries.Login;
+
+public class LoginQueryValidator : AbstractValidator<LoginQuery>
+{
+    public LoginQueryValidator()
+    {
+        RuleFor(x => x.Email)
+            .NotEmpty().WithMessage("Email is required.")
+            .EmailAddress().WithMessage("A valid email is required.");
+
+        RuleFor(x => x.Password)
+            .NotEmpty().WithMessage("Password is required.");
+    }
+}
+```
+
+#### 6.4 Register Validation Services
+📁 `BuberDinner.Application/DependencyInjection.cs`
+
+```csharp
+using System.Reflection;
+using BuberDinner.Application.Common.Behaviors;
+using FluentValidation;
+using MediatR;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace BuberDinner.Application;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddApplication(this IServiceCollection services)
+    {
+        services.AddMediatR(typeof(DependencyInjection).Assembly);
+        
+        services.AddScoped(
+            typeof(IPipelineBehavior<,>),
+            typeof(ValidateBehavior<,>)
+        );
+        
+        services.AddValidatorsFromAssembly(Assembly.GetExecutingAssembly());
+        
+        return services;
+    }
+}
+```
+
+**Key Points:**
+- ✅ **Pipeline Behavior** - Registers ValidateBehavior to run before handlers
+- ✅ **Auto-discovery** - `AddValidatorsFromAssembly` finds all validators
+- ✅ **Order matters** - Validation runs before handlers
+- ✅ **DI Integration** - Validators are automatically injected
+
+#### 6.5 Validation Flow Diagram
+```
+HTTP Request
+    ↓
+Controller → Creates Command/Query
+    ↓
+MediatR Sends Request
+    ↓
+ValidateBehavior (Pipeline)
+    ├─ No Validator? → Continue
+    ├─ Validation Fails? → Return Errors
+    └─ Validation Passes → Continue
+    ↓
+CommandHandler/QueryHandler
+    ↓
+Business Logic
+    ↓
+ErrorOr<Result>
+    ↓
+Controller
+```
+
+---
+
+### Step 7: Implement Infrastructure Layer
 
 **Purpose**: Implement external service integrations
 
-#### 5.1 Create JWT Settings
+#### 7.1 Create JWT Settings
 📁 `BuberDinner.Infrastructure/Authentication/JwtSettings.cs`
 
 ```csharp
@@ -498,7 +704,7 @@ public class JwtSettings
 }
 ```
 
-#### 5.2 Implement JWT Token Generator
+#### 7.2 Implement JWT Token Generator
 📁 `BuberDinner.Infrastructure/Authentication/JwtTokenGenerator.cs`
 
 ```csharp
@@ -559,7 +765,7 @@ public class JwtTokenGenerator : IJwtTokenGenerator
 }
 ```
 
-#### 5.3 Implement Date Time Provider
+#### 7.3 Implement Date Time Provider
 📁 `BuberDinner.Infrastructure/Services/DateTimeProvider.cs`
 
 ```csharp
@@ -573,7 +779,7 @@ public class DateTimeProvider : IDateTimeProvider
 }
 ```
 
-#### 5.4 Implement User Repository (In-Memory)
+#### 7.4 Implement User Repository (In-Memory)
 📁 `BuberDinner.Infrastructure/Persistence/UserRepository.cs`
 
 ```csharp
@@ -598,7 +804,7 @@ public class UserRepository : IUserRepository
 }
 ```
 
-#### 5.5 Configure Application Settings
+#### 7.5 Configure Application Settings
 📁 `BuberDinner.Api/appsettings.json`
 
 ```json
@@ -619,7 +825,7 @@ public class UserRepository : IUserRepository
 }
 ```
 
-#### 5.6 Register Infrastructure Services
+#### 7.6 Register Infrastructure Services
 📁 `BuberDinner.Infrastructure/DependencyInjection.cs`
 
 ```csharp
@@ -658,11 +864,11 @@ public static class DependencyInjection
 
 ---
 
-### Step 7: Configure Mapster for Object Mapping
+### Step 8: Configure Mapster for Object Mapping
 
 **Purpose**: Automatically map between DTOs, Commands/Queries, and Responses
 
-#### 7.1 Create Authentication Mapping Configuration
+#### 8.1 Create Authentication Mapping Configuration
 📁 `BuberDinner.Api/Common/Mapping/AuthenticationMappingConfig.cs`
 
 ```csharp
@@ -694,7 +900,7 @@ public class AuthenticationMappingConfig : IRegister
 - `AuthenticationResult` → `AuthenticationResponse` (flattens User properties)
 - Convention-based mapping with custom configuration where needed
 
-#### 7.2 Create Mapping Dependency Injection
+#### 8.2 Create Mapping Dependency Injection
 📁 `BuberDinner.Api/Common/Mapping/DependencyInjection.cs`
 
 ```csharp
@@ -725,7 +931,7 @@ public static class DependencyInjection
 - ✅ Makes `IMapper` available via DI
 - ✅ High-performance object mapping
 
-#### 7.3 Register Mapping in Presentation Layer
+#### 8.3 Register Mapping in Presentation Layer
 📁 `BuberDinner.Api/DependencyInjection.cs`
 
 ```csharp
@@ -750,11 +956,11 @@ public static class DependencyInjection
 
 ---
 
-### Step 8: Create API Controllers with MediatR and Mapster
+### Step 9: Create API Controllers with MediatR and Mapster
 
 **Purpose**: Controllers now delegate to MediatR instead of direct service injection
 
-#### 8.1 Create Base API Controller
+#### 9.1 Create Base API Controller
 📁 `BuberDinner.Api/Controllers/ApiController.cs`
 
 ```csharp
@@ -818,7 +1024,7 @@ public class ApiController : ControllerBase
 - Handles validation errors specially
 - Provides consistent error responses
 
-#### 8.2 Create Authentication Controller with MediatR and Mapster
+#### 9.2 Create Authentication Controller with MediatR and Mapster
 📁 `BuberDinner.Api/Controllers/AuthenticationController.cs`
 
 ```csharp
@@ -892,7 +1098,7 @@ public class AuthenticationController : ApiController
 - ✅ Business logic stays in handlers
 - ✅ Railway-oriented programming with `Match`
 - ✅ Mapster automatically handles property mapping
-#### 8.3 Configure Program.cs
+#### 9.3 Configure Program.cs
 📁 `BuberDinner.Api/Program.cs`
 
 ```csharp
@@ -1066,11 +1272,13 @@ Authentication/
 ├── Commands/
 │   └── Register/
 │       ├── RegisterCommand.cs          # Request DTO
-│       └── RegisterCommandHandler.cs   # Business logic
+│       ├── RegisterCommandHandler.cs   # Business logic
+│       └── RegisterCommandValidator.cs # Validation rules (NEW!)
 ├── Queries/
 │   └── Login/
 │       ├── LoginQuery.cs               # Request DTO
-│       └── LoginQueryHandler.cs        # Business logic
+│       ├── LoginQueryHandler.cs        # Business logic
+│       └── LoginQueryValidator.cs      # Validation rules (NEW!)
 └── Common/
     └── AuthenticationResult.cs         # Shared response
 ```
@@ -1080,6 +1288,119 @@ Authentication/
 2. **Testability**: Easy to test without external dependencies
 3. **Maintainability**: Clear separation of concerns
 4. **Flexibility**: Easy to swap implementations
+
+### FluentValidation with Pipeline Behaviors (NEW!)
+
+**What is a Pipeline Behavior?**
+A Pipeline Behavior in MediatR is middleware that executes before/after handlers, perfect for cross-cutting concerns like validation, logging, and caching.
+
+#### Without Pipeline Behavior ❌
+```csharp
+public class RegisterCommandHandler : IRequestHandler<RegisterCommand, ...>
+{
+    public async Task<ErrorOr<AuthenticationResult>> Handle(...)
+    {
+        // Manual validation in every handler
+        if (string.IsNullOrEmpty(command.FirstName))
+            return Error.Validation("FirstName", "First name is required");
+        
+        if (string.IsNullOrEmpty(command.Email))
+            return Error.Validation("Email", "Email is required");
+            
+        // Business logic...
+    }
+}
+```
+
+**Problems:**
+- ❌ Validation mixed with business logic
+- ❌ Duplicate validation code across handlers
+- ❌ Hard to maintain
+- ❌ Violates Single Responsibility Principle
+
+#### With Pipeline Behavior ✅
+```csharp
+// Validator - separate from handler
+public class RegisterCommandValidator : AbstractValidator<RegisterCommand>
+{
+    public RegisterCommandValidator()
+    {
+        RuleFor(x => x.FirstName).NotEmpty();
+        RuleFor(x => x.Email).NotEmpty().EmailAddress();
+    }
+}
+
+// Handler - only business logic
+public class RegisterCommandHandler : IRequestHandler<RegisterCommand, ...>
+{
+    public async Task<ErrorOr<AuthenticationResult>> Handle(...)
+    {
+        // No validation code - it's already done!
+        // Pure business logic only
+    }
+}
+```
+
+**Benefits:**
+- ✅ **Separation of Concerns** - Validation separated from business logic
+- ✅ **DRY Principle** - Reusable validation rules
+- ✅ **Automatic Execution** - Runs before every handler
+- ✅ **Type-Safe** - Compile-time validation checking
+- ✅ **Declarative** - Easy to read and understand
+
+#### Pipeline Flow with Validation
+```
+HTTP Request
+    ↓
+Controller
+    ↓
+MediatR.Send(Command)
+    ↓
+╔═══════════════════════════════╗
+║  ValidateBehavior (Pipeline)  ║
+║  ├─ Find Validator            ║
+║  ├─ Run Validation            ║
+║  ├─ If Invalid → Return Errors║
+║  └─ If Valid → Continue       ║
+╚═══════════════════════════════╝
+    ↓
+CommandHandler (Business Logic)
+    ↓
+ErrorOr<Result>
+```
+
+#### Validation Error Response Example
+**Request** (Invalid):
+```json
+{
+  "firstName": "",
+  "lastName": "Doe",
+  "email": "invalid-email",
+  "password": "123"
+}
+```
+
+**Response** (400 Bad Request):
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc7231#section-6.5.1",
+  "title": "One or more validation errors occurred.",
+  "status": 400,
+  "errors": {
+    "FirstName": ["First name is required."],
+    "Email": ["A valid email is required."],
+    "Password": ["Password must be at least 6 characters long."]
+  }
+}
+```
+
+#### Built-in FluentValidation Rules
+- `NotEmpty()` - Ensures value is not null or empty
+- `EmailAddress()` - Validates email format
+- `MinimumLength(n)` / `MaximumLength(n)` - String length constraints
+- `GreaterThan(n)` / `LessThan(n)` - Numeric comparisons
+- `Must(predicate)` - Custom validation logic
+- `Matches(regex)` - Regex pattern matching
 
 ### ErrorOr Pattern (NEW!)
 **Why use ErrorOr instead of exceptions?**
@@ -1229,7 +1550,11 @@ Controller (receives DTO)
     ↓
 Mapster (maps to Command/Query)
     ↓
-MediatR (routes to handler)
+MediatR (routes to pipeline)
+    ↓
+ValidateBehavior (validates request)
+    ├─ Invalid? → Return validation errors
+    └─ Valid? → Continue
     ↓
 Command/Query Handler (business logic)
     ↓
@@ -1271,10 +1596,11 @@ ErrorType.Failure      → 500 Internal Server Error
 3. **Email Verification**: Add email confirmation
 4. **Role-Based Authorization**: Add user roles and permissions
 5. **Real Database**: Replace in-memory repository with Entity Framework Core
-6. **FluentValidation**: Add request validation using MediatR pipeline behaviors
+6. ~~**FluentValidation**: Add request validation using MediatR pipeline behaviors~~ ✅ **IMPLEMENTED!**
 7. **Logging**: Add logging pipeline behavior
 8. **Caching**: Add caching for read queries
 9. **Unit of Work**: Implement transaction management
+10. **Performance Monitoring**: Add Application Insights or similar
 
 ### Security Improvements
 - Store JWT secret in Azure Key Vault or environment variables
@@ -1301,6 +1627,16 @@ ErrorType.Failure      → 500 Internal Server Error
 4. **Use Match method** for clean error handling
 5. **Keep Domain pure** - only use ErrorOr in Application layer and above
 
+### FluentValidation Best Practices (NEW!)
+1. **One validator per request** - Each Command/Query should have its own validator
+2. **Validators in same folder** - Place validator next to its Command/Query
+3. **Descriptive error messages** - Use `.WithMessage()` for clarity
+4. **Reusable rules** - Extract common validation rules into extension methods
+5. **Async validation** - Use `.MustAsync()` for database checks
+6. **Fail fast** - Use `.CascadeMode(CascadeMode.Stop)` to stop on first failure
+7. **Test validators** - Write unit tests for complex validation logic
+8. **Use built-in validators** - Leverage NotEmpty, EmailAddress, etc. before custom rules
+
 ---
 
 ## Conclusion
@@ -1309,7 +1645,8 @@ This authentication system demonstrates:
 - ✅ Clean Architecture principles
 - ✅ SOLID principles
 - ✅ **CQRS with MediatR** (Commands & Queries separated)
-- ✅ **Mapster for high-performance object mapping** (NEW!)
+- ✅ **FluentValidation with Pipeline Behaviors** (NEW! - Automatic validation)
+- ✅ **Mapster for high-performance object mapping**
 - ✅ Dependency Injection
 - ✅ JWT-based authentication
 - ✅ **ErrorOr pattern for robust error handling**
@@ -1320,6 +1657,7 @@ This authentication system demonstrates:
 - ✅ **Single Responsibility per handler**
 - ✅ **Async/await best practices**
 - ✅ **Convention-based mapping with custom configuration**
+- ✅ **Cross-cutting concerns handled via pipeline behaviors**
 
 ### Key Improvements Over Traditional Approach
 1. **CQRS**: Read and write operations are separated
@@ -1343,8 +1681,16 @@ The implementation is production-ready with proper error handling, CQRS pattern,
 <!-- BuberDinner.Application.csproj -->
 <ItemGroup>
   <PackageReference Include="ErrorOr" Version="2.0.1" />
+  <PackageReference Include="FluentValidation" Version="12.0.0" />
+  <PackageReference Include="FluentValidation.AspNetCore" Version="11.3.1" />
   <PackageReference Include="MediatR" Version="11.1.0" />
   <PackageReference Include="MediatR.Extensions.Microsoft.DependencyInjection" Version="11.1.0" />
+</ItemGroup>
+
+<!-- BuberDinner.Api.csproj -->
+<ItemGroup>
+  <PackageReference Include="Mapster" Version="7.4.0" />
+  <PackageReference Include="Mapster.DependencyInjection" Version="1.0.1" />
 </ItemGroup>
 ```
 
@@ -1374,6 +1720,35 @@ Error.NotFound()      // 404 - Resource not found
 Error.Unauthorized()  // 401 - Authentication required
 Error.Forbidden()     // 403 - Insufficient permissions
 Error.Failure()       // 500 - Unexpected error
+```
+
+### FluentValidation Example
+```csharp
+// Create validator
+public class RegisterCommandValidator : AbstractValidator<RegisterCommand>
+{
+    public RegisterCommandValidator()
+    {
+        RuleFor(x => x.FirstName)
+            .NotEmpty().WithMessage("First name is required.")
+            .MaximumLength(50);
+
+        RuleFor(x => x.Email)
+            .NotEmpty()
+            .EmailAddress().WithMessage("A valid email is required.");
+
+        RuleFor(x => x.Password)
+            .NotEmpty()
+            .MinimumLength(6).WithMessage("Password must be at least 6 characters.");
+    }
+}
+
+// Register in DI
+services.AddScoped(
+    typeof(IPipelineBehavior<,>),
+    typeof(ValidateBehavior<,>)
+);
+services.AddValidatorsFromAssembly(Assembly.GetExecutingAssembly());
 ```
 
 ### Testing with .http Files

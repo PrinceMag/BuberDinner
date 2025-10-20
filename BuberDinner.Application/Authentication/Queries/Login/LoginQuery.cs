@@ -2,7 +2,7 @@ using BuberDinner.Application.Authentication.Common;
 using ErrorOr;
 using MediatR;
 
-namespace BuberDinner.Application.Authentication.Queies.Login;
+namespace BuberDinner.Application.Authentication.Queries.Login;
 
 public record LoginQuery(
     string Email,
